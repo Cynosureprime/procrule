@@ -128,9 +128,13 @@ unsigned char trhex[] = {
     16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16};/* f0-ff */
 
 
- static char *Version = "$Header: /Users/dlr/src/mdfind/RCS/procrule.c,v 1.39 2026/11/09 21:46:51 dlr Exp dlr $";
+/* Each release is one revision of this file; its log entry below is the release note. */
+ static char *Version = "$Header: /Users/dlr/src/mdfind/RCS/procrule.c,v 1.40 2026/11/27 23:51:39 dlr Exp dlr $";
 /*
  * $Log: procrule.c,v $
+ * Revision 1.40  2026/11/27 23:51:39  dlr
+ * Release with ruleproc.c 1.51 and ruleproc32.c 1.22. A run of [ or ] is one operation again in the byte engine: since ruleproc.c 1.25 the compiled opcodes never matched the run loops, so every [ and ] ran on its own; [[[[ now costs 12.9 ns against 27.4 ns for D0D0D0D0. Under -8 a run is likewise one cluster walk and one cut. The S rule is removed (ruleproc.c 1.50, ruleproc32.c 1.21) and is refused as an unknown rule command. No code change in this file.
+ *
  * Revision 1.39  2026/11/09 21:46:51  dlr
  * Release with the hashcat N rule, RULE_OP_MANGLE_REPLACE_NTH: NnXY replaces only the nth occurrence of X, counting from 0, with Y, and leaves the word unchanged when there is none, in ruleproc.c 1.49. Under -8, ruleproc32.c 1.20 also accepts quoted strings on either side, so N1 "this" "that" replaces the second this, and the replacement may differ in length. No code change in this file.
  *

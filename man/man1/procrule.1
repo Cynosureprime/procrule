@@ -1,6 +1,12 @@
 .\" procrule(1) -- man-macro reference page
-.\" $Revision: 1.16 $
+.\" $Revision: 1.18 $
 .\" $Log: procrule.1,v $
+.\" Revision 1.18  2026/11/27 23:53:47  dlr
+.\" procrule 1.40. TH version and date updated to procrule 1.40, 2026-11-27. No other change to this page: unknown verbs and the removed S verb were already documented in 1.17.
+.\"
+.\" Revision 1.17  2026/11/14 22:14:48  dlr
+.\" The S rule is removed and is refused when a rule file loads. The v rule runs on the GPU; vNX counts codepoints and the quoted form counts grapheme clusters. procrule refuses a rule with an unknown verb and continues with the rest of the file.
+.\"
 .\" Revision 1.16  2026/11/09 21:45:23  dlr
 .\" TH to procrule 1.39, which adds the N rule; the verb table is in the README and rules32(7).
 .\"
@@ -60,7 +66,7 @@
 .\" Revision 1.1  2026/08/29 16:30:16  dlr
 .\" Initial revision: procrule(1) man page. Generation, match and discovery modes; all 17 options including -B, -M, -p and -V which the built-in usage omits. Records the -B fallthrough into the -s handler as a BUGS entry.
 .\"
-.TH PROCRULE 1 "2026-11-09" "procrule 1.39" "Password Recovery"
+.TH PROCRULE 1 "2026-11-27" "procrule 1.40" "Password Recovery"
 .SH NAME
 procrule \- apply and discover password mangling rules
 .SH SYNOPSIS
@@ -640,6 +646,10 @@ Rules are validated as they are read: each is compiled and then test\-applied
 to the probe word
 .RB \(lq Password \(rq.
 A malformed rule is reported and dropped rather than aborting the run.
+The
+.B S
+verb is no longer accepted, in either engine: a rule using it is reported as
+an unknown rule command and dropped.
 .B procrule
 names the offending
 .I rule text
@@ -656,19 +666,28 @@ Invalid rule line. Ignored.: T!
 .fi
 .RE
 .PP
-Only a malformed or missing operand, a class letter that names no class, or a
-rule truncated mid\-verb, is diagnosed.  A byte that names no verb at all is
-.I silently ignored,
-and the rest of the rule still runs \(em
-.B W$Z
-on
+A byte that names no verb is refused the same way, and the message names
+it:
+.PP
+.RS
+.nf
+$ printf 'W$Z\en$1\en' > unk.rule
+$ procrule \-r unk.rule words.txt
+  Rule: W$Z
+        ^
+  Error: Unknown rule command 'W'
+Invalid rule line. Ignored.: W$Z
+.fi
+.RE
+.PP
+The whole rule is dropped, not just the unknown byte, and every other rule
+in the file still runs: on
 .B password
-gives
-.BR passwordZ .
-A hashcat rule file containing verbs this engine does not implement is
-therefore not rejected; it runs with those verbs elided, which is not the
-same attack.  Compare the candidate stream against the source rule file
-before trusting a zero result from an unfamiliar one.
+the file above gives only
+.BR password1 .
+A hashcat rule file that uses verbs this engine does not implement therefore
+loses exactly those lines, each one reported.  The same holds under
+.BR \-8 .
 .PP
 Under
 .B \-8

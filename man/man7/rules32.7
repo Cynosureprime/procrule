@@ -1,7 +1,13 @@
 .\" -8 is the option that runs this engine. The flag is -8 in both procrule and mdxfind: mdxfind's -u loads a userid file, so -8 is the only spelling that can mean the same thing in both tools. Every rendered occurrence now names it, including the NAME line, the byte-versus-engine comparison tables where -u was the column label, and the three worked examples, which previously printed "procrule: invalid option -- u" if typed as shown. TH 2026-09-15 and procrule 1.25 to 1.34. Clean under groff -man -ww and mandoc -T lint.
 .\" rules32(7) -- UTF-32 rule semantics for procrule -u
-.\" $Revision: 1.9 $
+.\" $Revision: 1.11 $
 .\" $Log: rules32.7,v $
+.\" Revision 1.11  2026/11/27 23:53:51  dlr
+.\" procrule 1.40. TH version and date updated. "Append and prepend runs" becomes "Append, prepend and drop runs": a run of [ or ] is one operation in both engines, each command still removing one whole character (one grapheme cluster under -8), with the clusters walked once and the word cut once. Records that before 1.40 the byte engine did not recognise a compiled run, with identical output.
+.\"
+.\" Revision 1.10  2026/11/14 22:14:48  dlr
+.\" The S rule is removed and is refused when a rule file loads. The v rule runs on the GPU; vNX counts codepoints and the quoted form counts grapheme clusters. procrule refuses a rule with an unknown verb and continues with the rest of the file.
+.\"
 .\" Revision 1.9  2026/11/09 21:45:23  dlr
 .\" rules32: document N, hashcat RULE_OP_MANGLE_REPLACE_NTH. NnXY replaces only the nth occurrence of X, counting from 0, and leaves the word unchanged when there is none; under -8 either operand may be a quoted string, matched whole, counted left to right without overlap as s counts, and the replacement may be longer, shorter or empty. A space after the position is skipped when a quoted operand follows. s and N are now the two verbs with two operands. TH to procrule 1.39.
 .\"
@@ -45,7 +51,7 @@
 .\" Revision 1.1  2026/09/05 01:36:31  dlr
 .\" Initial revision: rules32(7). Documents the UTF-32 rule engine selected by procrule -u -- codepoint operands and quoted strings, 32-bit arithmetic and shift verbs, grapheme-cluster positions and lengths and the full list of what does and does not join into a cluster, the case layer including the growing uppercases and Greek final sigma, -L and the locale-ambiguous dotted I with the measured cost of emitting both, the verbs that do not change, and the traps: normalisation, invalid UTF-8 dying silently, control-B and backslash escapes unsupported, and the dot verb reading stale buffer at the last position. Every example was run against ruleproc32.c 1.7 before it was written down.
 .\"
-.TH RULES32 7 "2026-11-09" "procrule 1.39" "Password Recovery"
+.TH RULES32 7 "2026-11-27" "procrule 1.40" "Password Recovery"
 .SH NAME
 rules32 \- UTF\-32 rule semantics under \fBprocrule \-8\fR and \fBmdxfind \-8\fR
 .SH SYNOPSIS
@@ -248,11 +254,28 @@ A quoted prepend is written as a string and lands as one.
 ^"abc"     word  ->  abcword
 .fi
 .RE
-.SS "Append and prepend runs"
+.SS "Append, prepend and drop runs"
 A run of adjacent appends or prepends compiles to one operation, as it
 does in the byte engine.  The output is identical; the property is that a
 chain of twenty\-four year and suffix appends costs what one costs, rather
 than growing with the length of the chain.
+.PP
+A run of
+.B [
+or of
+.B ]
+is likewise one operation, in both engines.  Each command still removes one
+whole character \(em under
+.B \-8
+one grapheme cluster, however many codepoints it holds \(em but the run is
+counted, the clusters are walked once and the word is cut once, so
+.B [[[[
+costs one shift rather than four.  Before procrule 1.40 the byte engine did
+not recognise a compiled run, and every
+.B [
+and
+.B ]
+ran on its own; the output was the same.
 .SH "ARITHMETIC AND SHIFTS ARE 32-BIT"
 .BR + ,
 .BR \- ,
@@ -319,7 +342,6 @@ Affected verbs:
 .BR x ,
 .BR O ,
 .BR * ,
-.BR v ,
 .BR _ ,
 .BR < ,
 .BR > ,
@@ -352,6 +374,33 @@ input, in clusters, not against the running length.
 and
 .B >
 compare against the current buffer.
+.PP
+.B v
+is the other exception, and it splits by the form of its operand.
+With a single\-character operand,
+.BI v NX
+counts
+.IR codepoints ,
+not clusters: it inserts X after every N\-th codepoint, the way the byte
+engine inserts after every N\-th byte.  It can therefore separate a
+combining mark from the letter it belongs to, and leave the mark attached
+to the inserted character instead.
+The quoted form
+.BI v N \(dq S \(dq
+counts clusters, like the verbs above.
+The GPU walker behaves the same way in both forms.
+.PP
+.RS
+.nf
+rule   v1\-
+word   e<U+0301>a<U+0301>        NFD "\('e\('a"
+\-8     e\-<U+0301>\-a\-<U+0301>\-  each accent now follows a hyphen
+.sp
+rule   v1"\-"
+word   e<U+0301>a<U+0301>
+\-8     e<U+0301>\-a<U+0301>\-
+.fi
+.RE
 .SS "What forms one cluster"
 .TP
 Combining marks
@@ -617,16 +666,6 @@ UTF\-8, so hexing the UTF\-8 serialisation of the codepoints reproduces it
 exactly.  Hexing the 32\-bit scalars would give eight digits per character
 and disagree on every word.
 .TP
-.B S
-An mdxfind extension, not a hashcat verb: replace every
-.B a
-or
-.B A
-with a newline.  Deliberately still ASCII\-only, because the verb names a
-byte value; widening it to every character that looks like an
-.B a
-would change which words it fires on.
-.TP
 .BI . N " and " , N
 .BI . N
 replaces the character at
@@ -652,6 +691,11 @@ compiles to an empty program in both engines and produces no output.
 .B #
 Introduces a comment to the end of the rule line.  A rule truncated by one
 emits the buffer as it stands.
+.PP
+The
+.B S
+verb is no longer accepted by either engine: a rule using it is reported as
+an unknown rule command and dropped.
 .SH "LIMITATIONS"
 .SS "Normalisation is not performed, and must not be"
 The engine does not normalise, in either direction.  A rule file and a
