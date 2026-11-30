@@ -129,9 +129,12 @@ unsigned char trhex[] = {
 
 
 /* Each release is one revision of this file; its log entry below is the release note. */
- static char *Version = "$Header: /Users/dlr/src/mdfind/RCS/procrule.c,v 1.40 2026/11/27 23:51:39 dlr Exp dlr $";
+ static char *Version = "$Header: /Users/dlr/src/mdfind/RCS/procrule.c,v 1.41 2026/11/30 00:56:46 dlr Exp dlr $";
 /*
  * $Log: procrule.c,v $
+ * Revision 1.41  2026/11/30 00:56:46  dlr
+ * Discovery (-G) Phase 2: find two-command and affix answers deterministically, count exactly, and stop reporting padding. Five defects, measured on a 10,001-word learning run against 999,588 targets at -D 2 -C no-shrink -H 5, where 1.40 found 19 of the 42 two-digit appends with 70 or more true hits and 33 of 100 overall. (1) The Bloom dedup skipped a chain when EITHER of its two bits was set and addressed only 2^27 of the 2^30 bits allocated (BLOOMMASK was BLOOMSIZE/8-1), so near the end of a 10M run about a quarter of new chains were never tested, permanently for that run; it now skips only when both bits are set and uses the whole allocation. (2) Random draws took any catalog rule, ignoring CatalogValid, so @? and e? (the two rules the catalog validation refuses) reached chains and printed compiler errors from 16 threads, and every rule -C excluded was still used in Phase 2: 239 rules with a truncate in a -C no-shrink run. Draws now come from CatalogPick, the rules that passed validation and -C, and a chain that does not compile is counted in the summary under Rulequiet instead of printed; the catalog validation is quiet too, its refusals already counted in "valid rules after packing". (3) -H compared the SAMPLED hit count, so at the 7.16% auto rate -H 5 meant about 70 real hits; a chain with any sampled hit is now counted again over every word, so -H, the ranking and the -l audit trail are exact. (4) Coverage: 2,405 hot rules make 5.8M ordered pairs and the random phase reached about 46% of them. New Phase 2a tests every ordered pair of a list made of the usable single affixes and then the hot rules by Phase 1 hits, capped at sqrt(-N) rules so it costs at most -N chains, and finishes before the random phase (now 2b) so no chain is tested twice. (5) Padding: a hit no longer counts when dropping any one command of the chain gives the same candidate on that word (chain_is_padding), so monkey -> monkey0 at -D 2 gives 2 rules, not 59,235. Pure append/prepend chains are now derived, not searched (derive_affix_chains): a target t = p . w . s is reached from base word w by the chain ^p... $s..., so each target is split at its ends and the middle looked up among the base words, which finds $1 $0 $6 for monkey106 at -D 3 whether or not any shorter piece is a target, with exact counts; commands are written prepends first (last character first), then appends, and Phases 2a and 2b skip pure affix chains so nothing is counted twice ($0 $6: 101 audit lines, its true count). A year from 1900 to 2099, as suffix or prefix, costs one step against -D (affix_steps, greedy from the left), so -D 2 finds $1 $9 $9 $2, ^2 ^9 ^9 ^1 and $1 $9 $9 $2 $!. Measured: monkey06, 0monkey6, monkey!0, monkey0x each found deterministically at -D 2; no compiler errors on stderr; learning run 73,765 rules with all 100 two-digit appends, 42 of the 42 strong ones, 133 year-suffix and 54 year-prefix rules, 0 truncate rules under -C no-shrink, in 157 s against the 90 s the auto sample rate targets. -D 1 output byte-identical to 1.40 on the learning run (1,067 rules); -u and -8 find $0 $6 and $1 $9 $9 $2; -l writes the audit lines. Not addressed: the catalog has no space or non-ASCII affixes; mixed chains with a year cost four commands; roundabout equivalents such as $L sL0 can still come from the random phase.
+ *
  * Revision 1.40  2026/11/27 23:51:39  dlr
  * Release with ruleproc.c 1.51 and ruleproc32.c 1.22. A run of [ or ] is one operation again in the byte engine: since ruleproc.c 1.25 the compiled opcodes never matched the run loops, so every [ and ] ran on its own; [[[[ now costs 12.9 ns against 27.4 ns for D0D0D0D0. Under -8 a run is likewise one cluster walk and one cut. The S rule is removed (ruleproc.c 1.50, ruleproc32.c 1.21) and is refused as an unknown rule command. No code change in this file.
  *
@@ -568,7 +571,7 @@ unsigned char trhex[] = {
 
 /* Bloom filter size in bits */
 #define BLOOMSIZE (1LL << 30)
-#define BLOOMMASK ((BLOOMSIZE/8)-1)
+#define BLOOMMASK (BLOOMSIZE-1)
 
 #define MAXCHUNK (50*1024*1024)
 #define MAXRULELINE (10*1024)
@@ -940,6 +943,12 @@ int64_t MaxIter = 10000000;
 Pvoid_t FoundRules;
 char **HotRuleList;
 int HotRuleCount;
+char **PairList;	/* Phase 2a: every ordered pair of these is tested */
+int PairCount;
+int *CatalogPick;	/* indices of usable catalog rules, for random draws */
+int CatalogPickCount;
+uint64_t ChainCompileFail;	/* Phase 2 chains neither compiler accepted */
+int AffixDerived;	/* pure append/prepend chains were derived, not searched */
 char **CatalogRules;
 int CatalogCount;
 char **PackedCatalog;	/* pre-packed rule buffers for Phase 1 workers */
@@ -967,6 +976,7 @@ struct ChainResult {
 struct DiscoverArg {
     int id;
     int64_t iters;
+    int64_t pair_start, pair_end;	/* Phase 2a: PairList pairs to test */
     uint32_t seed;
     struct ChainResult *results;
     int nresults;
@@ -2971,6 +2981,249 @@ MDXALIGN void phase1_worker(void *arg) {
 
 
 /*
+ * enc_word - a word in the form Match keys use: as-is, or $HEX[] when it
+ * holds a byte below '!' (which includes every byte >= 0x80) or a ':'.
+ */
+static char *enc_word(const unsigned char *w, int n, char *out)
+{
+    static const char hx[] = "0123456789abcdef";
+    int i, plain = 1;
+    char *d = out;
+
+    for (i = 0; i < n; i++)
+	if ((signed char)w[i] < '!' || w[i] == ':') { plain = 0; break; }
+    if (plain) {
+	memcpy(out, w, n);
+	out[n] = 0;
+	return out;
+    }
+    memcpy(d, "$HEX[", 5);
+    d += 5;
+    for (i = 0; i < n; i++) {
+	*d++ = hx[w[i] >> 4];
+	*d++ = hx[w[i] & 15];
+    }
+    *d++ = ']';
+    *d = 0;
+    return out;
+}
+
+/*
+ * affix_steps - how many steps an affix string costs against -D.  Each
+ * character is one, except that a year, 1900 to 2099, counts as one: a year
+ * is the commonest suffix there is, and as four appends it would need -D 4,
+ * which turns the random search into noise.  Greedy from the left, so 11992
+ * is 1 + 1992 and 19921 is 1992 + 1.
+ */
+static int affix_steps(const unsigned char *a, int n)
+{
+    int i = 0, steps = 0;
+
+    while (i < n) {
+	if (n - i >= 4 &&
+	    ((a[i] == '1' && a[i+1] == '9') || (a[i] == '2' && a[i+1] == '0')) &&
+	    a[i+2] >= '0' && a[i+2] <= '9' && a[i+3] >= '0' && a[i+3] <= '9')
+	    i += 4;
+	else
+	    i++;
+	steps++;
+    }
+    return steps;
+}
+
+/*
+ * derive_affix_chains - every chain of appends and prepends of 2..MaxDepth
+ * steps (affix_steps: a year is one step),
+ * found exactly instead of searched for.
+ *
+ * Such a chain only ever writes prefix + word + suffix, so a target t is
+ * reached from base word w exactly when t = p . w . s with |p| + |s| = k.
+ * For each target and each split, look the middle up among the base words.
+ * That is MaxDepth^2/2 lookups per target, it finds $1 $0 $6 for monkey106
+ * whether or not $1 or $1 $0 alone hits anything, and its counts are exact.
+ * Random search reached a three-append answer with probability ~1/|catalog|^3.
+ * Commands: prepends first, last character first, then appends in order, so
+ * ^0 $6 rather than $6 ^0.  Only affixes the catalog and -C allow are used.
+ * A lone year is a chain of four commands, which Phase 1 cannot produce, so
+ * it is derived here too; only a single character is left to Phase 1.
+ */
+static void derive_affix_chains(void)
+{
+    unsigned char ok[2][256];	/* [0] append $c usable, [1] prepend ^c */
+    Pvoid_t Base = NULL, Derived = NULL;
+    Word_t *PV, *BV;
+    uint64_t index, nrules = 0, nhits = 0;
+    char *key, *eol, *enc, *rule, *d, *keybuf, *auditbuf = NULL;
+    unsigned char *raw, *wraw;
+    int64_t wlen;
+    int k, p, sfx, i, tl, rc;
+
+    if (EmailLocal) {
+	fprintf(stderr, "Phase 2a: affix chains are searched, not derived, under email-local mode\n");
+	return;
+    }
+    memset(ok, 0, sizeof ok);
+    for (i = 0; i < CatalogPickCount; i++) {
+	const char *cr = CatalogRules[CatalogPick[i]];
+	if (cr[1] && !cr[2]) {
+	    if (cr[0] == '$') ok[0][(unsigned char)cr[1]] = 1;
+	    if (cr[0] == '^') ok[1][(unsigned char)cr[1]] = 1;
+	}
+    }
+    enc = malloc(2 * MAXLINE + 16);
+    rule = malloc(4 * MAXLINE + 16);
+    keybuf = malloc(MAXLINE + 16);
+    raw = malloc(MAXLINE + 16);
+    wraw = malloc(MAXLINE + 16);
+    if (!enc || !rule || !keybuf || !raw || !wraw) {
+	fprintf(stderr, "Out of memory deriving affix chains\n");
+	exit(1);
+    }
+
+    /* The base words, keyed as Match keys are, valued index+1 */
+    for (index = 0; index < Line_global; index++) {
+	if (((uint64_t)Sortlist[index]) & 0x8000000000000000L) continue;
+	key = (char *)((uint64_t)Sortlist[index] & 0x7fffffffffffffffL);
+	eol = findeol(key, Fileend - key);
+	if (!eol) eol = Fileend;
+	if (eol > key && eol[-1] == '\r') eol--;
+	wlen = eol - key;
+	if (wlen > MAXLINE) continue;
+	if (wlen > 5 && strncmp(key, "$HEX[", 5) == 0) {
+	    wlen = get32(key + 5, wraw, (int)(wlen - 6));
+	} else
+	    memcpy(wraw, key, wlen);
+	enc_word(wraw, (int)wlen, enc);
+	JSLI(BV, Base, (uint8_t *)enc);
+	if (!BV) { fprintf(stderr, "Out of memory deriving affix chains\n"); exit(1); }
+	*BV = index + 1;
+    }
+
+    /* Every target, every split that strips 2..MaxDepth characters */
+    keybuf[0] = 0;
+    JSLF(PV, Match, (uint8_t *)keybuf);
+    while (PV) {
+	tl = (int)strlen(keybuf);
+	if (tl > 6 && strncmp(keybuf, "$HEX[", 5) == 0 && keybuf[tl - 1] == ']')
+	    tl = get32(keybuf + 5, raw, tl - 6);
+	else
+	    memcpy(raw, keybuf, tl);
+	for (k = 2; k <= 4 * MaxDepth && k < tl; k++) {
+	    for (p = 0; p <= k; p++) {
+		sfx = k - p;
+		if (affix_steps(raw, p) + affix_steps(raw + tl - sfx, sfx) > MaxDepth)
+		    continue;
+		for (i = 0; i < p; i++) if (!ok[1][raw[i]]) break;
+		if (i < p) continue;
+		for (i = tl - sfx; i < tl; i++) if (!ok[0][raw[i]]) break;
+		if (i < tl) continue;
+		enc_word(raw + p, tl - k, enc);
+		JSLG(BV, Base, (uint8_t *)enc);
+		if (!BV) continue;
+		d = rule;
+		for (i = p - 1; i >= 0; i--) {
+		    if (d > rule) *d++ = ' ';
+		    *d++ = '^'; *d++ = raw[i];
+		}
+		for (i = tl - sfx; i < tl; i++) {
+		    if (d > rule) *d++ = ' ';
+		    *d++ = '$'; *d++ = raw[i];
+		}
+		*d = 0;
+		JSLI(PV, Derived, (uint8_t *)rule);
+		if (!PV) { fprintf(stderr, "Out of memory deriving affix chains\n"); exit(1); }
+		if (*PV == 0) nrules++;
+		(*PV)++;
+		nhits++;
+		if (Linefile) {
+		    uint64_t bi = *BV - 1;
+		    char *bk = (char *)((uint64_t)Sortlist[bi] & 0x7fffffffffffffffL);
+		    char *be = findeol(bk, Fileend - bk);
+		    if (!be) be = Fileend;
+		    if (be > bk && be[-1] == '\r') be--;
+		    if (!auditbuf) auditbuf = malloc(MAXLINE * 4 + MAXRULELINE + 64);
+		    if (auditbuf)
+			audit_line(Linefile, auditbuf, bk, be - bk, rule, keybuf,
+				   (int64_t)strlen(keybuf));
+		}
+	    }
+	}
+	JSLG(PV, Match, (uint8_t *)keybuf);	/* re-seat after JSLI on Derived */
+	JSLN(PV, Match, (uint8_t *)keybuf);
+    }
+
+    /* Into MRule, as Phase 2 results are merged */
+    rule[0] = 0;
+    JSLF(PV, Derived, (uint8_t *)rule);
+    while (PV) {
+	Word_t hits = *PV;
+	Word_t *MV;
+	if ((int)hits >= MinHits) {
+	    JSLI(MV, MRule, (uint8_t *)rule);
+	    if (MV) {
+		if (*MV == 0) Rulehits++;
+		*MV += hits;
+		Matchhits += hits;
+	    }
+	}
+	JSLN(PV, Derived, (uint8_t *)rule);
+    }
+    JSLFA(rc, Base);
+    JSLFA(rc, Derived);
+    (void)rc;
+    free(enc); free(rule); free(keybuf); free(raw); free(wraw);
+    if (auditbuf) free(auditbuf);
+    AffixDerived = 1;
+    /* Two calls: commify() returns one shared buffer. */
+    fprintf(stderr, "Phase 2a: %s append/prepend chains derived exactly,",
+	    commify(nrules));
+    fprintf(stderr, " %s matches\n", commify(nhits));
+}
+
+
+/*
+ * chain_is_padding - does dropping one command give the same candidate?
+ *
+ * A chain that reaches a target only because one of its commands changes
+ * nothing on that word (truncate past the end, swap a position with itself,
+ * substitute a character the word lacks) is the shorter chain with a no-op
+ * attached, and reporting it buries the chains that say something.  Asked
+ * only on a hit, so the extra applies cost little.
+ */
+static int chain_is_padding(const char *chain, const int *off, const int *len,
+	int depth, const char *key, int wlen, int h, int use_u32, int u32var,
+	const char *want, int64_t wantlen, char *subbuf, char *subpacked,
+	char *subout, struct rule_workspace *rule_ws)
+{
+    int j, k, nv;
+    int64_t t;
+    char *d;
+
+    for (j = 0; j < depth; j++) {
+	d = subbuf;
+	for (k = 0; k < depth; k++) {
+	    if (k == j) continue;
+	    if (d > subbuf) *d++ = ' ';
+	    memcpy(d, chain + off[k], len[k]);
+	    d += len[k];
+	}
+	*d = 0;
+	if (use_u32) {
+	    nv = 1;
+	    t = applyrule_u32(subbuf, key, h, subout, MAXLINE - (wlen - h), u32var, &nv);
+	} else {
+	    strcpy(subpacked, subbuf);
+	    if (packrules(subpacked) != 0) continue;
+	    t = applyrule((char *)key, subout, h, subpacked, rule_ws);
+	}
+	t = el_join(key, wlen, h, subout, (int)t);
+	if (t == wantlen && memcmp(subout, want, (size_t)t) == 0) return 1;
+    }
+    return 0;
+}
+
+
+/*
  * discover_worker - Phase 2 thread function
  *
  * Each thread independently generates random chains of 2-MaxDepth rules,
@@ -2988,12 +3241,16 @@ MDXALIGN void discover_worker(void *arg) {
     char *key, *eol, *s, *d, *ruleword, *rule;
     int64_t llen, wlen, tlen;
     uint64_t index, chain_hits;
-    int depth, r, delflag, x;
+    int depth, r, delflag, x, whead = 0;
     Word_t *PV;
     int64_t i;
     int do_sample;
     uint32_t sample_thresh, seed2;
     int ralloc;
+    int64_t npairs = da->pair_end - da->pair_start;
+    int pairmode, pass, npass, sampling, lastpass;
+    int compoff[16], complen[16];
+    char *subbuf, *subpacked, *subout;
 
     /* Precompute sampling threshold from percentage */
     do_sample = (SampleRate < 100.0);
@@ -3013,20 +3270,26 @@ MDXALIGN void discover_worker(void *arg) {
     outline = malloc(MAXLINE+16);
     workline = malloc(MAXLINE+16);
     workline2 = malloc(MAXLINE+16);
-    if (!chainbuf || !packedbuf || !outline || !workline || !workline2 || !da->results) {
+    subbuf = malloc(MAXRULELINE+16);
+    subpacked = malloc(MAXRULELINE+16);
+    subout = malloc(MAXLINE+16);
+    if (!chainbuf || !packedbuf || !outline || !workline || !workline2 ||
+	!subbuf || !subpacked || !subout || !da->results) {
 	fprintf(stderr,"Out of memory in discover_worker\n");
 	return;
     }
 
-    for (i = 0; i < iters; i++) {
+    for (i = 0; i < npairs + iters; i++) {
 	if (Interrupted) break;
+	pairmode = (i < npairs);
 	if (ShowProgress && id == 0 && (i % 1000) == 0 && i > 0)
 	    fprintf(stderr,"\r  Phase 2: %s iterations...",
 		commify((uint64_t)i * (uint64_t)Maxt));
 
-	/* Generate random chain of depth 2..MaxDepth */
+	/* Phase 2a: the next ordered pair of PairList, exhaustively.
+	 * Otherwise a random chain of depth 2..MaxDepth. */
 	depth = 2;
-	if (MaxDepth > 2)
+	if (!pairmode && MaxDepth > 2)
 	    depth = 2 + (int)(xorshift32(&seed) % (unsigned)(MaxDepth - 1));
 
 	d = chainbuf;
@@ -3034,25 +3297,46 @@ MDXALIGN void discover_worker(void *arg) {
 	for (r = 0; r < depth; r++) {
 	    int rlen;
 	    if (r > 0) *d++ = ' ';
-	    if (HotRuleCount > 0 && (xorshift32(&seed) % 100) < 60)
+	    if (pairmode) {
+		int64_t p = da->pair_start + i;
+		rule = PairList[r == 0 ? p / PairCount : p % PairCount];
+	    } else if (HotRuleCount > 0 && (xorshift32(&seed) % 100) < 60)
 		rule = HotRuleList[xorshift32(&seed) % (unsigned)HotRuleCount];
 	    else
-		rule = CatalogRules[xorshift32(&seed) % (unsigned)CatalogCount];
+		/* Only rules the catalog validation and -C kept: drawing from
+		 * the whole catalog put @? and e?, which no compiler accepts,
+		 * and every -C-excluded rule into chains. */
+		rule = CatalogRules[CatalogPick[xorshift32(&seed) % (unsigned)CatalogPickCount]];
 	    rlen = strlen(rule);
 	    if (d - chainbuf + rlen + 2 > MAXRULELINE) { delflag = 1; break; }
+	    compoff[r] = (int)(d - chainbuf);
+	    complen[r] = rlen;
 	    memcpy(d, rule, rlen);
 	    d += rlen;
 	}
 	*d = 0;
 	if (delflag) continue;
 
-	/* Bloom dedup: skip chains already tested */
+	/* All appends and prepends: derive_affix_chains found these exactly,
+	 * so testing one again would count its hits twice. */
+	if (AffixDerived) {
+	    for (r = 0; r < depth; r++)
+		if (complen[r] != 2 || (chainbuf[compoff[r]] != '$' &&
+					chainbuf[compoff[r]] != '^'))
+		    break;
+	    if (r == depth) continue;
+	}
+
+	/* Bloom dedup: skip a chain only when BOTH its bits are already set.
+	 * Skipping on either bit made a filter a seventh full reject about a
+	 * quarter of chains never tested, for the rest of the run.  The pairs
+	 * are distinct by construction, so Phase 2a only records them. */
 	{
 	    uint64_t bh1 = XXH3_64bits(chainbuf, strlen(chainbuf));
 	    uint64_t bh2 = bh1 >> 17 ^ bh1;
-	    uint64_t dup = Bloomset(bh1 & BLOOMMASK);
-	    dup |= Bloomset(bh2 & BLOOMMASK);
-	    if (dup) continue;
+	    uint64_t dup1 = Bloomset(bh1 & BLOOMMASK);
+	    uint64_t dup2 = Bloomset(bh2 & BLOOMMASK);
+	    if (!pairmode && dup1 && dup2) continue;
 	}
 
 	/* Pack and validate */
@@ -3073,9 +3357,19 @@ MDXALIGN void discover_worker(void *arg) {
 	}
 	Ruleecho = NULL;
 	chain_u32 = Utf32Rules ? (validrule_u32(chainbuf) == 0) : 0;
-	if (!chain_byte && !chain_u32) continue;
+	if (!chain_byte && !chain_u32) {
+	    __sync_add_and_fetch(&ChainCompileFail, 1);
+	    continue;
+	}
 
-	/* Test chain against base words, count hits */
+	/* Test chain against base words, count hits.  Under sampling, a chain
+	 * that hits any sampled word is counted again over EVERY word, so -H
+	 * and the reported count are exact: -H used to compare the SAMPLED
+	 * count, and at a 7% sample -H 5 meant about 70 real hits. */
+	npass = do_sample ? 2 : 1;
+	for (pass = 0; pass < npass; pass++) {
+	sampling = (pass == 0 && do_sample);
+	lastpass = (pass == npass - 1);
 	chain_hits = 0;
 	seed2 = seed;
 	for (index = 0; index < Line_global; index++) {
@@ -3089,7 +3383,7 @@ MDXALIGN void discover_worker(void *arg) {
 	      for (u32var = 0;
 		   u32var < (Utf32Rules ? u32nvar : 1);
 		   u32var++) {
-	    if (do_sample && xorshift32(&seed2) > sample_thresh) continue;
+	    if (sampling && xorshift32(&seed2) > sample_thresh) continue;
 	    delflag = (((uint64_t)Sortlist[index]) & 0x8000000000000000L) ? 1 : 0;
 	    if (delflag) continue;
 	    key = (char *)((uint64_t)Sortlist[index] & 0x7fffffffffffffffL);
@@ -3105,6 +3399,7 @@ MDXALIGN void discover_worker(void *arg) {
 	    u32inlen = llen;
 	    /* Per-WORD engine choice; see the phase-1 site for why. */
 	    { int _h = el_head_of(key, wlen);
+	      whead = _h;
 	      llen = _h;
 	      wenc = classify_utf8(key, (size_t)_h);
 	      use_u32 = Utf32Rules ? pick_engine(wenc, chain_u32, chain_byte) : 0;
@@ -3134,11 +3429,15 @@ MDXALIGN void discover_worker(void *arg) {
 	    }
 
 	    JSLG(PV, Match, (uint8_t *)ruleword);
+	    if (PV && chain_is_padding(chainbuf, compoff, complen, depth, key,
+			(int)wlen, whead, use_u32, u32var, outline, tlen,
+			subbuf, subpacked, subout, rule_ws))
+		PV = NULL;
 	    if (PV) {
 		chain_hits++;
 		/* tlen is not updated by the HEX branch here (unlike phase 1), so
 		 * the encoded form is measured directly. */
-		if (Linefile) {
+		if (Linefile && lastpass) {
 		    if (!auditbuf)
 			auditbuf = malloc(MAXLINE * 4 + MAXRULELINE + 64);
 		    if (auditbuf)
@@ -3148,6 +3447,8 @@ MDXALIGN void discover_worker(void *arg) {
 	    }
 	      }
 	     }
+	}
+	if (sampling && chain_hits == 0) break;
 	}
 
 	/* Record chain if it meets minimum hit threshold */
@@ -3171,6 +3472,7 @@ MDXALIGN void discover_worker(void *arg) {
 
     free(chainbuf); free(packedbuf); free(outline);
     free(workline); free(workline2);
+    free(subbuf); free(subpacked); free(subout);
 }
 
 
@@ -3230,6 +3532,8 @@ static void run_discovery(uint64_t Line, char *ruleline, char *ruleline1,
 	     * e?.  If that ever diverges the count below moves and says so --
 	     * the alternative, dispatching on rule class, is what the byte
 	     * engine cannot support for a word it cannot decode. */
+	    /* Quiet: the refusals are counted in "valid rules after packing". */
+	    Rulequiet = 1;
 	    Ruleecho = CatalogRules[i];
 	    if (packrules(PackedCatalog[i]) == 0) {
 		strncpy(workline, "Password", 9);
@@ -3237,6 +3541,7 @@ static void run_discovery(uint64_t Line, char *ruleline, char *ruleline1,
 		    CatalogByte[i] = 1;
 	    }
 	    Ruleecho = NULL;
+	    Rulequiet = 0;
 	    if (Utf32Rules)
 		CatalogU32[i] = (validrule_u32(CatalogRules[i]) == 0);
 	    /* Either engine is enough to keep the rule; the apply site skips the
@@ -3270,6 +3575,17 @@ static void run_discovery(uint64_t Line, char *ruleline, char *ruleline1,
 	    exit(1);
 	}
     }
+
+    /* Phase 2 draws catalog rules from this list, so it sees exactly the
+     * rules Phase 1 tested: valid, and kept by -C. */
+    CatalogPick = malloc((CatalogCount + 1) * sizeof(int));
+    if (!CatalogPick) {
+	fprintf(stderr, "Out of memory for catalog index\n");
+	exit(1);
+    }
+    CatalogPickCount = 0;
+    for (i = 0; i < CatalogCount; i++)
+	if (CatalogValid[i]) CatalogPick[CatalogPickCount++] = i;
 
     /* Terminate procjob workers before Phase 1 (they served line counting) */
     if (Workthread) {
@@ -3357,13 +3673,70 @@ static void run_discovery(uint64_t Line, char *ruleline, char *ruleline1,
 	exit(1);
     }
 
-    ruleline[0] = 0;
-    JSLF(PV, MRule, (uint8_t *)ruleline);
-    while (PV) {
-	HotRuleList[HotRuleCount++] = strdup(ruleline);
-	JSLN(PV, MRule, (uint8_t *)ruleline);
+    {
+	uint64_t *hothits = calloc(Rulehits + 1, sizeof(uint64_t));
+	int *order, k, cap, isaffix;
+	Pvoid_t Seen = NULL;
+	Word_t *SV;
+	int rc;
+
+	if (!hothits) {
+	    fprintf(stderr, "Out of memory for hot rule list\n");
+	    exit(1);
+	}
+	ruleline[0] = 0;
+	JSLF(PV, MRule, (uint8_t *)ruleline);
+	while (PV) {
+	    hothits[HotRuleCount] = *PV;
+	    HotRuleList[HotRuleCount++] = strdup(ruleline);
+	    JSLN(PV, MRule, (uint8_t *)ruleline);
+	}
+	fprintf(stderr, "Phase 1: %d hot rules (with hits) collected\n", HotRuleCount);
+
+	/* Phase 2a pairs every rule of PairList with every rule of it, in both
+	 * orders, so a two-command answer is found deterministically rather
+	 * than by the luck of random draws.  First every usable single append
+	 * and prepend, hot or not: the commonest habit (two digits) needs
+	 * $X $Y whether or not $X alone is a target.  Then the hot rules, most
+	 * hits first.  Capped at sqrt(-N) rules, so it costs at most -N chains. */
+	PairList = malloc((CatalogPickCount + HotRuleCount + 1) * sizeof(char *));
+	order = malloc((HotRuleCount + 1) * sizeof(int));
+	if (!PairList || !order) {
+	    fprintf(stderr, "Out of memory for pair list\n");
+	    exit(1);
+	}
+	PairCount = 0;
+	for (k = 0; k < CatalogPickCount; k++) {
+	    char *cr = CatalogRules[CatalogPick[k]];
+	    isaffix = (cr[0] == '$' || cr[0] == '^') && cr[1] && !cr[2];
+	    if (!isaffix) continue;
+	    JSLI(SV, Seen, (uint8_t *)cr);
+	    if (*SV) continue;
+	    *SV = 1;
+	    PairList[PairCount++] = cr;
+	}
+	for (k = 0; k < HotRuleCount; k++) order[k] = k;
+	for (k = 1; k < HotRuleCount; k++) {	/* insertion sort, hits desc */
+	    int v = order[k], m = k - 1;
+	    while (m >= 0 && hothits[order[m]] < hothits[v]) {
+		order[m + 1] = order[m];
+		m--;
+	    }
+	    order[m + 1] = v;
+	}
+	for (k = 0; k < HotRuleCount; k++) {
+	    JSLI(SV, Seen, (uint8_t *)HotRuleList[order[k]]);
+	    if (*SV) continue;
+	    *SV = 1;
+	    PairList[PairCount++] = HotRuleList[order[k]];
+	}
+	for (cap = 0; (int64_t)(cap + 1) * (cap + 1) <= (int64_t)MaxIter; cap++) ;
+	if (PairCount > cap) PairCount = cap;
+	JSLFA(rc, Seen);
+	(void)rc;
+	free(order);
+	free(hothits);
     }
-    fprintf(stderr, "Phase 1: %d hot rules (with hits) collected\n", HotRuleCount);
 
     p1_rulehits = Rulehits;
     p1_matchhits = Matchhits;
@@ -3402,27 +3775,55 @@ static void run_discovery(uint64_t Line, char *ruleline, char *ruleline1,
 		    SampleRate, target_secs);
 	}
 
-	fprintf(stderr, "Phase 2: Testing %s random chains (depth 2-%d)",
-		commify(MaxIter), MaxDepth);
-	if (SampleRate < 100.0)
-	    fprintf(stderr, ", %.4f%% sample", SampleRate);
-	fprintf(stderr, ", %d threads...\n", Maxt);
 	current_utc_time(&starttime);
 
-	args = malloc(Maxt * sizeof(struct DiscoverArg));
+	args = malloc(2 * Maxt * sizeof(struct DiscoverArg));
 	if (!args) {
 	    fprintf(stderr, "Out of memory for Phase 2 args\n");
 	    exit(1);
 	}
+	/* A random chain that does not compile is a wasted draw, not news:
+	 * count it for the summary instead of printing the compiler's error,
+	 * which from 16 threads interleaved into unreadable output. */
+	Rulequiet = 1;
+	ChainCompileFail = 0;
+
+	derive_affix_chains();
+
+	/* Phase 2a: every ordered pair of PairList, split across threads.  It
+	 * finishes before the random phase starts, so no chain is tested by
+	 * both. */
+	{
+	    int64_t npairs = (int64_t)PairCount * PairCount;
+	    fprintf(stderr, "Phase 2a: Testing all %s ordered pairs of %d rules (%d hot)...\n",
+		    commify((uint64_t)npairs), PairCount, HotRuleCount);
+	    for (i = 0; i < Maxt; i++) {
+		args[i].id = i;
+		args[i].iters = 0;
+		args[i].pair_start = npairs * i / Maxt;
+		args[i].pair_end = npairs * (i + 1) / Maxt;
+		args[i].seed = 1;
+		launch(discover_worker, &args[i]);
+	    }
+	    x = join_all();
+	}
+	fprintf(stderr, "Phase 2b: Testing %s random chains (depth 2-%d)",
+		commify(MaxIter), MaxDepth);
+	if (SampleRate < 100.0)
+	    fprintf(stderr, ", %.4f%% sample", SampleRate);
+	fprintf(stderr, ", %d threads...\n", Maxt);
 	for (i = 0; i < Maxt; i++) {
-	    args[i].id = i;
-	    args[i].iters = MaxIter / Maxt;
-	    if (i == 0) args[i].iters += MaxIter % Maxt;
-	    args[i].seed = (uint32_t)(time(NULL) ^ ((unsigned)i * 2654435761U));
-	    if (args[i].seed == 0) args[i].seed = 1;
-	    launch(discover_worker, &args[i]);
+	    args[Maxt + i].id = i;
+	    args[Maxt + i].iters = MaxIter / Maxt;
+	    if (i == 0) args[Maxt + i].iters += MaxIter % Maxt;
+	    args[Maxt + i].pair_start = args[Maxt + i].pair_end = 0;
+	    args[Maxt + i].seed = (uint32_t)(time(NULL) ^ ((unsigned)i * 2654435761U));
+	    if (args[Maxt + i].seed == 0) args[Maxt + i].seed = 1;
+	    if (!Interrupted) launch(discover_worker, &args[Maxt + i]);
+	    else args[Maxt + i].results = NULL;
 	}
 	x = join_all();
+	Rulequiet = 0;
 
 	current_utc_time(&curtime);
 	wtime = (double)curtime.tv_sec + (double)(curtime.tv_nsec) / 1000000000.0;
@@ -3431,9 +3832,12 @@ static void run_discovery(uint64_t Line, char *ruleline, char *ruleline1,
 		commify(Rulehits - p1_rulehits));
 	fprintf(stderr, ", %s new matches in %.4f seconds\n",
 		commify(Matchhits - p1_matchhits), wtime);
+	if (ChainCompileFail)
+	    fprintf(stderr, "  %s chains did not compile and were skipped\n",
+		    commify(ChainCompileFail));
 
 	/* Merge Phase 2 thread results into MRule */
-	for (i = 0; i < Maxt; i++) {
+	for (i = 0; i < 2 * Maxt; i++) {
 	    if (!args[i].results) continue;
 	    for (j = 0; j < args[i].nresults; j++) {
 		JSLI(PV, MRule, (uint8_t *)args[i].results[j].chain);

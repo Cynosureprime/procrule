@@ -1,6 +1,9 @@
 .\" procrule(1) -- man-macro reference page
-.\" $Revision: 1.18 $
+.\" $Revision: 1.19 $
 .\" $Log: procrule.1,v $
+.\" Revision 1.19  2026/11/30 01:33:41  dlr
+.\" procrule 1.41. TH to procrule 1.41, 2026-11-29. DESCRIPTION: how discovery searches -- Phase 1 singles; append/prepend chains derived exactly (prefix + word + suffix, counts exact, written prepends first); Phase 2a every ordered pair of the single affixes and the Phase 1 rules; Phase 2b random chains; -C applies to every phase; a hit that dropping one command reproduces is not counted; counts are exact. -D: a year 1900-2099 is one step in an affix chain. -N: also caps the Phase 2a list at sqrt(count). -S: Phase 2b sample, hits recounted over every word, auto rate aims at ~90 s for Phase 2b. -H: exact count, and what it meant before 1.41. Example: discovery never reads -r (synopsis already says so since 1.29); the example now uses -C no-shrink -o.
+.\"
 .\" Revision 1.18  2026/11/27 23:53:47  dlr
 .\" procrule 1.40. TH version and date updated to procrule 1.40, 2026-11-27. No other change to this page: unknown verbs and the removed S verb were already documented in 1.17.
 .\"
@@ -66,7 +69,7 @@
 .\" Revision 1.1  2026/08/29 16:30:16  dlr
 .\" Initial revision: procrule(1) man page. Generation, match and discovery modes; all 17 options including -B, -M, -p and -V which the built-in usage omits. Records the -B fallthrough into the -s handler as a BUGS entry.
 .\"
-.TH PROCRULE 1 "2026-11-27" "procrule 1.40" "Password Recovery"
+.TH PROCRULE 1 "2026-11-29" "procrule 1.41" "Password Recovery"
 .SH NAME
 procrule \- apply and discover password mangling rules
 .SH SYNOPSIS
@@ -153,6 +156,33 @@ works backwards: given base words and target words, it searches for rules \(em
 including chains of rules up to
 .B \-D
 deep \(em that transform the former into the latter.
+.PP
+The search runs in stages:
+.IP \(bu 3
+Phase 1 tests every single rule of the catalog against every base word.
+.IP \(bu 3
+Chains made only of appends and prepends are derived, not searched for.
+Such a chain writes prefix, word, suffix, so each target is split at its
+ends and the middle looked up among the base words.  This finds
+.B "$1 $0 $6"
+for monkey106 whether or not any shorter piece is a target, and its count
+is exact.  The commands are written prepends first, then appends, as in
+.BR "\(ha0 $6" .
+.IP \(bu 3
+Phase 2a tests every ordered pair of a list made of the single appends and
+prepends, then the rules Phase 1 found, most hits first.  So a
+two-command answer is found every run, not by chance.
+.IP \(bu 3
+Phase 2b tests random chains of 2 to
+.B \-D
+commands.
+.PP
+Every phase uses only the catalog rules that
+.B \-C
+keeps.  A chain hit does not count when dropping one of its commands gives
+the same result on that word: \fB$0 \(aq9\fP on monkey is \fB$0\fP with a
+truncate that does nothing, and is not reported.  Hit counts are exact,
+whatever the sample rate.
 .PP
 Rules are interpreted over bytes by default.
 .B \-8
@@ -447,24 +477,45 @@ of its variants reaches the target.
 Maximum rule-chain depth, 1 to 10.  Default 3.
 .B \-D 1
 restricts the search to single rules.
+In a chain of appends and prepends, a year from 1900 to 2099 counts as
+one step, so
+.B \-D 2
+finds
+.B "$1 $9 $9 $2"
+for monkey1992, and
+.B "$1 $9 $9 $2 $!"
+for monkey1992!.
 .TP
 .BI \-N " count"
-Phase 2 random chain iterations.  Default 10000000.
+Phase 2b random chain iterations.  Default 10000000.
+It also caps the Phase 2a list at the square root of
+.I count
+rules, so Phase 2a tests at most
+.I count
+pairs.
 .TP
 .BI \-S " rate"
-Phase 2 word sample rate as a percentage, greater than 0 and at most 100.
-Default is automatic.
+Phase 2b word sample rate as a percentage, greater than 0 and at most 100.
+Default is automatic, aimed at about 90 seconds for Phase 2b.
+A random chain is first tried on the sample; one that hits any sampled
+word is then counted over every word, so counts are exact.  Phase 2a and
+those recounts add to the time.
 .TP
 .BI \-H " count"
 Minimum hit count for a rule to be kept, applied to Phase 1
-singles and Phase 2 chains alike, on both
+singles and to chains alike, on both
 .B \-o
 and
 .BR \-s .
+The count is exact.  Before procrule 1.41 it was the count on the
+.B \-S
+sample, so at a 7% sample
+.B "\-H 5"
+meant about 70 real hits.
 Default 0.
 .TP
 .BI \-C " classes"
-Restrict the discovery catalog to the named rule classes, given as a
+Restrict the discovery catalog, in every phase, to the named rule classes, given as a
 comma-separated list of
 .BR case ,
 .BR affix ,
@@ -726,7 +777,7 @@ chains of two:
 .PP
 .RS
 .nf
-procrule \-G observed.txt \-D 2 \-r seed.rule base.txt
+procrule \-G observed.txt \-D 2 \-C no\-shrink \-o found.rule base.txt
 .fi
 .RE
 .SH "SEE ALSO"

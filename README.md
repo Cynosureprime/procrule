@@ -67,10 +67,10 @@ match mode.
 | Option | Description |
 |--------|-------------|
 | `-G file` | Discovery mode — find rules that transform base words into the targets in `file`. Honours `-8`: with it, discovery searches in UTF-32 terms and can find rules the byte engine cannot express at all |
-| `-D num` | Maximum chain depth (default 3; `1` = single rules only) |
-| `-N num` | Phase 2 random chain iterations (default 10000000) |
-| `-S rate` | Phase 2 word sample rate, per cent — e.g. `1.0` for 1% (default: auto) |
-| `-H num` | Minimum hit count to keep a rule (default 0) |
+| `-D num` | Maximum chain depth (default 3; `1` = single rules only). In a chain of appends and prepends a year from 1900 to 2099 counts as one step, so `-D 2` finds `$1 $9 $9 $2` |
+| `-N num` | Phase 2b random chain iterations (default 10000000). Also caps the Phase 2a list at √`num` rules |
+| `-S rate` | Phase 2b word sample rate, per cent — e.g. `1.0` for 1% (default: auto, aimed at about 90 seconds for Phase 2b). A chain that hits the sample is recounted over every word, so counts stay exact |
+| `-H num` | Minimum hit count to keep a rule (default 0). The count is exact; before 1.41 it was the count on the `-S` sample |
 | `-C list` | Restrict the discovery catalog by rule class: `case`, `affix`, `leet`, `shrink`, `order`, `other` — or `no-shrink` to exclude the length-reducing classes, which otherwise dominate the result while explaining nothing |
 | `-Z` | Print the built-in discovery rule catalog and exit. Needs neither `-G` nor a wordlist; honours `-C`. Listing goes to stdout and the one-line summary to stderr. `-8` is accepted but changes nothing here — the two compilers agree on every rule in the built-in catalog (17,320 lines, identical either way). They differ on rule files *you* supply, which is where `-8` matters |
 
@@ -100,6 +100,43 @@ Benchmark rule processing throughput:
 ```
 procrule -r rules.txt -B 100 wordlist.txt
 ```
+
+## Discovery
+
+`procrule -G targets base` works backwards. It searches for the rules, and
+chains of rules up to `-D` deep, that turn the base words into the targets:
+
+```
+procrule -G observed.txt -D 2 -C no-shrink -o found.rule base.txt
+```
+
+The search runs in stages:
+
+1. **Phase 1** tests every single rule of the catalog (`-Z` lists it) against every base word.
+2. **Affix chains are derived, not searched.** A chain of appends and prepends
+   writes prefix + word + suffix, so each target is split at its ends and the
+   middle is looked up among the base words. This finds `$1 $0 $6` for
+   `monkey106` whether or not any shorter piece is a target, with an exact
+   count. A year from 1900 to 2099 counts as one step against `-D`.
+3. **Phase 2a** tests every ordered pair of a list made of the single appends
+   and prepends, then the rules Phase 1 found, most hits first. A
+   two-command answer is found every run, not by chance.
+4. **Phase 2b** tests random chains of 2 to `-D` commands, drawn from the
+   catalog rules and the Phase 1 hits.
+
+Every phase uses only the catalog rules `-C` keeps. A chain hit does not
+count when dropping one of its commands gives the same result on that word:
+`$0 '9` on `monkey` is `$0` with a truncate that does nothing, and is not
+reported. Hit counts are exact at any sample rate.
+
+| `-D 2`, base `monkey` | found |
+|---|---|
+| `monkey06` | `$0 $6` |
+| `0monkey6` | `^0 $6` |
+| `monkey1992` | `$1 $9 $9 $2` |
+| `1992monkey` | `^2 ^9 ^9 ^1` |
+| `monkey1992!` | `$1 $9 $9 $2 $!` |
+| `monkey0` | `$0` and `i60`; padded chains such as `$0 '9` are not reported |
 
 ## Rule Reference
 
