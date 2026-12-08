@@ -1,7 +1,13 @@
 .\" -8 is the option that runs this engine. The flag is -8 in both procrule and mdxfind: mdxfind's -u loads a userid file, so -8 is the only spelling that can mean the same thing in both tools. Every rendered occurrence now names it, including the NAME line, the byte-versus-engine comparison tables where -u was the column label, and the three worked examples, which previously printed "procrule: invalid option -- u" if typed as shown. TH 2026-09-15 and procrule 1.25 to 1.34. Clean under groff -man -ww and mandoc -T lint.
 .\" rules32(7) -- UTF-32 rule semantics for procrule -u
-.\" $Revision: 1.11 $
+.\" $Revision: 1.13 $
 .\" $Log: rules32.7,v $
+.\" Revision 1.13  2026/12/08 13:41:26  dlr
+.\" procrule 1.43.
+.\"
+.\" Revision 1.12  2026/12/08 05:15:48  dlr
+.\" Rewrite the backslash-escape section to what the engines do. An escape at or above 0x80 is refused by the UTF-32 compiler and the rule then runs on the byte engine, inserting the raw byte, so $\xC3$\xA9 appends a valid e-acute in both modes, the form hashcat itself writes; the old text said the rule was refused. \xNN works on every character operand; \XNN, octal and a doubled backslash only on $ and ^. An escape may name 0x00, which is an operand like any other byte and never a position. A malformed escape, \x without two hex digits or \0x41, is a literal backslash followed by the next verb, as in hashcat, so $\x4 and $\0x41 are refused. TH 2026-12-07, procrule 1.42.
+.\"
 .\" Revision 1.11  2026/11/27 23:53:51  dlr
 .\" procrule 1.40. TH version and date updated. "Append and prepend runs" becomes "Append, prepend and drop runs": a run of [ or ] is one operation in both engines, each command still removing one whole character (one grapheme cluster under -8), with the clusters walked once and the word cut once. Records that before 1.40 the byte engine did not recognise a compiled run, with identical output.
 .\"
@@ -51,7 +57,7 @@
 .\" Revision 1.1  2026/09/05 01:36:31  dlr
 .\" Initial revision: rules32(7). Documents the UTF-32 rule engine selected by procrule -u -- codepoint operands and quoted strings, 32-bit arithmetic and shift verbs, grapheme-cluster positions and lengths and the full list of what does and does not join into a cluster, the case layer including the growing uppercases and Greek final sigma, -L and the locale-ambiguous dotted I with the measured cost of emitting both, the verbs that do not change, and the traps: normalisation, invalid UTF-8 dying silently, control-B and backslash escapes unsupported, and the dot verb reading stale buffer at the last position. Every example was run against ruleproc32.c 1.7 before it was written down.
 .\"
-.TH RULES32 7 "2026-11-27" "procrule 1.40" "Password Recovery"
+.TH RULES32 7 "2026-12-08" "procrule 1.43" "Password Recovery"
 .SH NAME
 rules32 \- UTF\-32 rule semantics under \fBprocrule \-8\fR and \fBmdxfind \-8\fR
 .SH SYNOPSIS
@@ -837,10 +843,14 @@ is not implemented under
 and a rule containing it is refused as an invalid rule line.  It is absent
 from the shared verb table, and it appears zero times in 111,000 rules of a
 production rule file.
-.SS "A backslash escape above 0x7F is refused, not inserted"
+.SS "A backslash escape above 0x7F runs on the byte engine"
 Both engines accept
 .BI \e x NN
-and octal escapes, in a
+on any character operand, as hashcat does.
+.BI \e X NN\fR,
+octal escapes and
+.B \e\e
+are accepted in a
 .B $
 or
 .B ^
@@ -856,24 +866,69 @@ either way, and
 .B $\e\e
 appends one backslash either way.
 .PP
-At 0x80 and above they part company.  The byte engine inserts the raw byte;
-the UTF\-32 engine refuses the rule, loudly, as an invalid rule line:
+An escape may name 0x00.  The NUL is an operand like any other byte:
+.B $\ex00
+and
+.B $\e0
+append one,
+.B s\ex00Z
+replaces each NUL with
+.BR Z ,
+and
+.B @\ex00
+purges them, in both engines.  A NUL is not a position, so
+.B i\ex000
+is refused.
+.PP
+An escape that is not well formed is not an escape, in either engine.
+.B \ex
+and
+.B \eX
+need exactly two hexadecimal digits, and
+.B \e0
+to
+.B \e3
+followed by
+.B x
+or
+.B X
+is not octal.  In both cases the backslash itself is the operand and the
+next character is read as the next verb, as hashcat reads it.  So
+.B $\ex4
+appends a backslash and reads
+.B x4
+as the extract verb, which lacks its second operand, and the rule is
+refused;
+.B $\e0x41
+is refused at the
+.BR 0 ,
+which names no verb.  Write
+.B $\ex41
+for 0x41.
+.PP
+At 0x80 and above the UTF\-32 compiler refuses the escape.  A byte is not a
+codepoint, and reading
+.B \exC3
+as U+00C3 would invent an interpretation the engine makes nowhere else.
+The rule is not lost: under
+.B \-8
+a rule that only the byte compiler accepts runs on the byte engine, for
+every word, and the escape inserts the raw byte:
 .PP
 .RS
 .nf
-rule   $\exC3
-word   ab
-bytes  ab<0xC3>    a raw byte, not valid UTF-8 on output
-\-8     refused     "Invalid rule line. Ignored.: $\exC3"
+rule        $\exC3        $\exC3$\exA9
+word        \('e (c3 a9)   \('e
+both modes  c3 a9 c3      c3 a9 c3 a9
 .fi
 .RE
 .PP
-This is deliberate.  A byte is not a codepoint, and reading
-.B \exC3
-as U+00C3 would invent an interpretation the engine makes nowhere else.
-The quoted form
-.B $"e\(aqacute"
-says what was meant unambiguously and is accepted.  Zero rules in 100,000
+The first output is not valid UTF\-8.  Escapes that together spell a
+complete UTF\-8 sequence give valid output, as the second shows; that is
+also how hashcat writes a non\-ASCII operand.  The quoted form
+.B $"\('e"
+says the same thing as one character and runs on the UTF\-32 engine.
+Zero rules in 100,000
 of a production file use an escape at all; sixty\-six use a literal
 backslash as an operand, and those read the same in both engines.
 .SS "The cluster definition is not full UAX #29"

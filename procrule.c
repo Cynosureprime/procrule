@@ -132,9 +132,12 @@ unsigned char trhex[] = {
 /* 1.42: the rule engine (ruleproc.c, ruleproc32.c) now decodes the hashcat
  * \xHH escape on every character operand -- i o s @ ! / ( ) = % and the rest --
  * not only on $ and ^, in both the byte and the UTF-32 engines. */
- static char *Version = "$Header: /Users/dlr/src/mdfind/RCS/procrule.c,v 1.42 2026/12/05 07:01:47 dlr Exp dlr $";
+ static char *Version = "$Header: /Users/dlr/src/mdfind/RCS/procrule.c,v 1.43 2026/12/08 13:41:13 dlr Exp dlr $";
 /*
  * $Log: procrule.c,v $
+ * Revision 1.43  2026/12/08 13:41:13  dlr
+ * Release revision. ruleproc.c 1.54 and ruleproc32.c 1.25: a rule escape is \xHH (lowercase x, two hex digits), any other backslash is a literal, and \x00 places a NUL on every command. A rule is refused only when both the byte and the UTF-32 compiler refuse it.
+ *
  * Revision 1.42  2026/12/05 07:01:47  dlr
  * The rule engine now decodes the hashcat hex escape (backslash x HH) on every character operand, not only on append and prepend; byte and UTF-32 engines alike.
  *

@@ -1,6 +1,12 @@
 .\" procrule(1) -- man-macro reference page
-.\" $Revision: 1.19 $
+.\" $Revision: 1.21 $
 .\" $Log: procrule.1,v $
+.\" Revision 1.21  2026/12/08 13:41:26  dlr
+.\" procrule 1.43.
+.\"
+.\" Revision 1.20  2026/12/08 05:15:48  dlr
+.\" RULE VALIDATION: under -8 a rule is refused only when both compilers refuse it, and one that only the byte compiler accepts, such as $\xC3, runs on the byte engine for every word. The page implied the UTF-32 refusal of an escape at or above 0x80 dropped the rule. TH 2026-12-07, procrule 1.42.
+.\"
 .\" Revision 1.19  2026/11/30 01:33:41  dlr
 .\" procrule 1.41. TH to procrule 1.41, 2026-11-29. DESCRIPTION: how discovery searches -- Phase 1 singles; append/prepend chains derived exactly (prefix + word + suffix, counts exact, written prepends first); Phase 2a every ordered pair of the single affixes and the Phase 1 rules; Phase 2b random chains; -C applies to every phase; a hit that dropping one command reproduces is not counted; counts are exact. -D: a year 1900-2099 is one step in an affix chain. -N: also caps the Phase 2a list at sqrt(count). -S: Phase 2b sample, hits recounted over every word, auto rate aims at ~90 s for Phase 2b. -H: exact count, and what it meant before 1.41. Example: discovery never reads -r (synopsis already says so since 1.29); the example now uses -C no-shrink -o.
 .\"
@@ -69,7 +75,7 @@
 .\" Revision 1.1  2026/08/29 16:30:16  dlr
 .\" Initial revision: procrule(1) man page. Generation, match and discovery modes; all 17 options including -B, -M, -p and -V which the built-in usage omits. Records the -B fallthrough into the -s handler as a BUGS entry.
 .\"
-.TH PROCRULE 1 "2026-11-29" "procrule 1.41" "Password Recovery"
+.TH PROCRULE 1 "2026-12-08" "procrule 1.43" "Password Recovery"
 .SH NAME
 procrule \- apply and discover password mangling rules
 .SH SYNOPSIS
@@ -748,6 +754,10 @@ quoted string \(em and refuses a few the byte compiler accepts: the
 undocumented control\-B base64 rule, the
 .B B
 add\-byte\-value verb, and a backslash escape resolving to 0x80 or above.
+A rule is refused only when both compilers refuse it.  One that only the
+byte compiler accepts, such as
+.BR $\exC3 ,
+runs on the byte engine for every word.
 See
 .BR rules32 (7).
 .SH "EXIT STATUS"
