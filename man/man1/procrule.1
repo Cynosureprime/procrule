@@ -1,6 +1,12 @@
 .\" procrule(1) -- man-macro reference page
-.\" $Revision: 1.21 $
+.\" $Revision: 1.23 $
 .\" $Log: procrule.1,v $
+.\" Revision 1.23  2026/12/09 18:39:12  dlr
+.\" procrule 1.44.
+.\"
+.\" Revision 1.22  2026/12/09 06:03:41  dlr
+.\" Rule lines that begin with a colon. DESCRIPTION: procrule skips a bare : line, and a line of only colons, spaces and tabs, when it reads the rule file, as mdxfind does; a rule that only begins with : is an ordinary rule, so :c runs as c, as in hashcat and mdxfind. -A: a bare : is kept and reports :SAME for every word; with -R it is skipped even under -A, in both files, so -A never changes the product set. procrule.c 1.44.
+.\"
 .\" Revision 1.21  2026/12/08 13:41:26  dlr
 .\" procrule 1.43.
 .\"
@@ -75,7 +81,7 @@
 .\" Revision 1.1  2026/08/29 16:30:16  dlr
 .\" Initial revision: procrule(1) man page. Generation, match and discovery modes; all 17 options including -B, -M, -p and -V which the built-in usage omits. Records the -B fallthrough into the -s handler as a BUGS entry.
 .\"
-.TH PROCRULE 1 "2026-12-08" "procrule 1.43" "Password Recovery"
+.TH PROCRULE 1 "2026-12-09" "procrule 1.44" "Password Recovery"
 .SH NAME
 procrule \- apply and discover password mangling rules
 .SH SYNOPSIS
@@ -127,7 +133,21 @@ its input produces no line at all, so the no\-op rule
 .B :
 produces no output and a rule file of nothing but
 .B :
-prints nothing.  This is not a filter that can be switched off \(em it is how
+prints nothing.
+.B procrule
+skips such a line when it reads the rule file, as
+.BR mdxfind (1)
+does, so it costs no pass over the wordlist; a line of nothing but colons,
+spaces and tabs is treated the same way.  A rule that only begins with
+.B :
+is an ordinary rule, because
+.B :
+is the no\-op command: as in hashcat and
+.BR mdxfind (1),
+.B :c
+runs as
+.BR c .
+The suppression of unchanged output is not a filter that can be switched off \(em it is how
 the engine reports \(lqunchanged\(rq, and
 .BR mdxfind (1)
 depends on it, hashing the unmodified word once from its search loop rather
@@ -341,6 +361,26 @@ engine ran.
 .PP
 A rule refused when the file is read never runs, so it produces no line at all
 rather than a marker.
+.PP
+Under
+.B \-A
+a bare
+.B :
+line is kept and run, so it also has a line for every word:
+.BR :SAME .
+With
+.BR \-R ,
+a bare
+.B :
+is skipped even under
+.BR \-A ,
+in the
+.B \-r
+file and in the
+.B \-R
+file alike, so
+.B \-A
+never changes which product rules exist, only how their results are reported.
 .TP
 .B \-8
 Interpret rules in UTF\-32 rather than over bytes.  Input is assumed

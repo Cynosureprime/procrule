@@ -132,9 +132,12 @@ unsigned char trhex[] = {
 /* 1.42: the rule engine (ruleproc.c, ruleproc32.c) now decodes the hashcat
  * \xHH escape on every character operand -- i o s @ ! / ( ) = % and the rest --
  * not only on $ and ^, in both the byte and the UTF-32 engines. */
- static char *Version = "$Header: /Users/dlr/src/mdfind/RCS/procrule.c,v 1.43 2026/12/08 13:41:13 dlr Exp dlr $";
+ static char *Version = "$Header: /Users/dlr/src/mdfind/RCS/procrule.c,v 1.44 2026/12/09 06:03:15 dlr Exp dlr $";
 /*
  * $Log: procrule.c,v $
+ * Revision 1.44  2026/12/09 06:03:15  dlr
+ * A rule line is skipped only when it holds nothing but no-op characters (colon, space, tab), which is exactly when it compiles to the empty rule; mdxfind skips the same lines, since it hashes the unmodified word from its search loop. Both readers, -r and the -R rmul_read, tested the FIRST character for a colon and dropped every line that began with one, so :c, : c and :$1 produced nothing while hashcat and mdxfind run them as c and $1. Under -A with no -R a bare colon is now kept and reports :SAME for every word, so every word and rule pair gets a line or a marker; under -R it is skipped even with -A, so -A never changes the product set. Normal output is unchanged for a rule file whose colon lines are bare: best64, combinator, InsidePro-PasswordsPro and T0XlC_3_rule over 1000 words give the same sorted output as 1.43 in both engines, and -A adds exactly one :SAME per word.
+ *
  * Revision 1.43  2026/12/08 13:41:13  dlr
  * Release revision. ruleproc.c 1.54 and ruleproc32.c 1.25: a rule escape is \xHH (lowercase x, two hex digits), any other backslash is a literal, and \x00 places a NUL on every command. A rule is refused only when both the byte and the UTF-32 compiler refuse it.
  *
@@ -757,8 +760,23 @@ int EmitAll = 0;
 
 #define MAXRULEFILES 1024
 
-/* Read one rule file into a freshly malloc'd text array.  Blank lines, comments
- * and a bare ':' are skipped exactly as the -r reader skips them. */
+/* noop_only: the rule line holds nothing but no-op characters -- ':', space
+ * and tab -- which are exactly the characters packrules emits nothing for.
+ * Such a line compiles to an empty rule, the identity.  mdxfind skips it (its
+ * reader drops a line whose compiled length is 0) because the unmodified word
+ * is already hashed by the search loop, and a second identity pass costs a
+ * full pass over the wordlist for nothing.  procrule follows mdxfind, so the
+ * two produce the same rule set from the same file.  A line that merely
+ * BEGINS with ':' is a real rule -- hashcat and mdxfind both run ":c" as "c"
+ * -- and is not skipped. */
+static int noop_only(const char *r)
+{
+    return r[strspn(r, ": \t")] == 0;
+}
+
+/* Read one rule file into a freshly malloc'd text array.  Blank lines,
+ * comments and a no-op-only line (see noop_only) are skipped, as mdxfind's -R
+ * reader skips them, so a ':' in a multiplier file adds no product. */
 static int rmul_read(const char *fn, char ***outv, int *outn)
 {
     FILE *f = (strncmp(fn,"stdin",5) == 0) ? stdin : fopen(fn,"rb");
@@ -767,10 +785,10 @@ static int rmul_read(const char *fn, char ***outv, int *outn)
     if (!f) { fprintf(stderr,"Can't open -R rule file: %s\n", fn); return -1; }
     while (fgets(buf,sizeof(buf)-1,f)) {
 	char *e;
-	if (buf[0]=='#'||buf[0]==':'||buf[0]=='\n'||buf[0]=='\r') continue;
+	if (buf[0]=='#'||buf[0]=='\n'||buf[0]=='\r') continue;
 	e = buf + strlen(buf);
 	while (e > buf && (e[-1]=='\n'||e[-1]=='\r')) *--e = 0;
-	if (e == buf) continue;
+	if (e == buf || noop_only(buf)) continue;
 	if (n >= cap) {
 	    int nc = cap ? cap*2 : 256;
 	    char **nv = realloc(v, (size_t)nc * sizeof(char *));
@@ -4819,12 +4837,19 @@ errexit:
 /* process rules */
 	while (fgets(baseline,MAXRULELINE-10,rulefile)) {
 	    int rmi, rmn;
-	    if (baseline[0] == '#' || baseline[0] == ':' || baseline[0] == '\n' || baseline[0] == '\r') continue;
+	    if (baseline[0] == '#' || baseline[0] == '\n' || baseline[0] == '\r') continue;
 	    eol = findeol(baseline,MAXRULELINE-10);
 	    if (!eol) eol = baseline+MAXRULELINE-10;
 	    if (*eol == '\n' && eol > baseline) *eol-- = 0;
 	    if (*eol == '\r' && eol > baseline) *eol-- = 0;
 	    if (strlen(baseline) == 0) continue;
+	    /* A no-op-only line (a bare ':') is skipped as mdxfind skips it; see
+	     * noop_only.  Under -A with no -R it is kept, so that every (word,
+	     * rule) pair of the file gets a line: it runs as the empty rule and
+	     * reports :SAME for each word, which is the identity's honest result.
+	     * Under -R it is skipped even with -A, so -A never changes which
+	     * product rules exist -- only how their results are reported. */
+	    if (noop_only(baseline) && !(EmitAll && RmulCount == 0)) continue;
 	
 	    /* -R: every base rule is concatenated with every multiplier rule,
 	     * left-major, joined by a space -- which is what makes each product a

@@ -151,6 +151,12 @@ filter that can be switched off — it is how the engine reports "unchanged", an
 mdxfind relies on it (mdxfind tries the unmodified word once, from the search
 loop rather than from a rule).
 
+A rule line of nothing but `:`, spaces and tabs is skipped when the rule file
+is read, as mdxfind skips it, so it costs no pass over the wordlist.  A rule
+that only begins with `:` is an ordinary rule: `:` is the no-op command, so
+`:c` runs as `c` and `:$1` as `$1`, as in hashcat and mdxfind.  Under `-A`
+with no `-R`, a bare `:` is kept and reports `:SAME` for every word.
+
 ### Case Rules
 
 | Rule | Description |
