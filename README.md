@@ -40,7 +40,7 @@ procrule [options] wordlist
 | Option | Description |
 |--------|-------------|
 | `-r file` | Rule file to apply (may be specified multiple times) |
-| `-R file` | As `-r`, but form the **dot product** with the rules already loaded: every existing rule is concatenated with every new one. Several `-R` files multiply each other |
+| `-R file` | As `-r`, but form the **dot product** with the rules already loaded: every existing rule is concatenated with every new one. Several `-R` files multiply each other. An inline `#` comment in the existing rule ends at the join, so `c#note` × `$1` runs as `c $1` |
 | `-m file` | Match file — only output candidates found in this file (may be specified multiple times) |
 | `-o file` | Redirect output to file (default: stdout) |
 | `-l file` | Line match log: writes `word:rule:candidate` for each match |

@@ -1,6 +1,9 @@
 .\" procrule(1) -- man-macro reference page
-.\" $Revision: 1.23 $
+.\" $Revision: 1.24 $
 .\" $Log: procrule.1,v $
+.\" Revision 1.24  2026/12/09 18:48:02  dlr
+.\" -R: new option entry, and -R in the synopsis. Every -r rule is followed by every rule in the file, the -r rule varying slowest; several -R files multiply in order; an inline # comment in the earlier rule ends at the join, so c#note times $1 runs as c $1. procrule 1.45.
+.\"
 .\" Revision 1.23  2026/12/09 18:39:12  dlr
 .\" procrule 1.44.
 .\"
@@ -81,12 +84,14 @@
 .\" Revision 1.1  2026/08/29 16:30:16  dlr
 .\" Initial revision: procrule(1) man page. Generation, match and discovery modes; all 17 options including -B, -M, -p and -V which the built-in usage omits. Records the -B fallthrough into the -s handler as a BUGS entry.
 .\"
-.TH PROCRULE 1 "2026-12-09" "procrule 1.44" "Password Recovery"
+.TH PROCRULE 1 "2026-12-09" "procrule 1.45" "Password Recovery"
 .SH NAME
 procrule \- apply and discover password mangling rules
 .SH SYNOPSIS
 .B procrule
 .RB [ \-r
+.IR rulefile ]...
+.RB [ \-R
 .IR rulefile ]...
 .RI [ options ]
 .I wordlist
@@ -230,6 +235,30 @@ may be used in place of any filename.
 Read rules from
 .IR file .
 May be repeated; rule sets accumulate.
+.TP
+.BI \-R " file"
+As
+.BR \-r ,
+but forms the
+.I dot product
+with the rules already loaded: every
+.B \-r
+rule is followed by every rule in
+.IR file ,
+the
+.B \-r
+rule varying slowest.  Several
+.B \-R
+files multiply each other in the order given.  A product rule runs the
+earlier rule and then the later one, as one rule line.  An inline comment
+.RB ( # )
+in the earlier rule ends at the join, so it does not comment out the later
+rule:
+.B c#note
+times
+.B $1
+runs as
+.BR "c $1" .
 .TP
 .BI \-m " file"
 Read result words to match against.  May be repeated.  Lines containing

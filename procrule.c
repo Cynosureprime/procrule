@@ -132,9 +132,12 @@ unsigned char trhex[] = {
 /* 1.42: the rule engine (ruleproc.c, ruleproc32.c) now decodes the hashcat
  * \xHH escape on every character operand -- i o s @ ! / ( ) = % and the rest --
  * not only on $ and ^, in both the byte and the UTF-32 engines. */
- static char *Version = "$Header: /Users/dlr/src/mdfind/RCS/procrule.c,v 1.44 2026/12/09 06:03:15 dlr Exp dlr $";
+ static char *Version = "$Header: /Users/dlr/src/mdfind/RCS/procrule.c,v 1.45 2026/12/09 18:47:56 dlr Exp dlr $";
 /*
  * $Log: procrule.c,v $
+ * Revision 1.45  2026/12/09 18:47:56  dlr
+ * -R joins each base rule to each multiplier rule through rule_join_len, in the main loop and between -R files in rmul_build, so an inline # comment in the left rule no longer comments out the right one: c#note times $1 gave Abc and now gives Abc1, in both engines. Every line containing # in 400-line samples of dive, email-sp, T0XlC_insert_HTML_entities_0_Z and hash-it-2 gives the same -R output as 1.44, since there the # is an operand; best64 times three rules is identical in both engines.
+ *
  * Revision 1.44  2026/12/09 06:03:15  dlr
  * A rule line is skipped only when it holds nothing but no-op characters (colon, space, tab), which is exactly when it compiles to the empty rule; mdxfind skips the same lines, since it hashes the unmodified word from its search loop. Both readers, -r and the -R rmul_read, tested the FIRST character for a colon and dropped every line that began with one, so :c, : c and :$1 produced nothing while hashcat and mdxfind run them as c and $1. Under -A with no -R a bare colon is now kept and reports :SAME for every word, so every word and rule pair gets a line or a marker; under -R it is skipped even with -A, so -A never changes the product set. Normal output is unchanged for a rule file whose colon lines are bare: best64, combinator, InsidePro-PasswordsPro and T0XlC_3_rule over 1000 words give the same sorted output as 1.43 in both engines, and -A adds exactly one :SAME per word.
  *
@@ -821,14 +824,18 @@ static int rmul_build(void)
 	if (!Rmul) { Rmul = v; RmulCount = n; continue; }
 	out = malloc((size_t)RmulCount * (size_t)n * sizeof(char *));
 	if (!out) { fprintf(stderr,"Out of memory forming -R product\n"); return -1; }
-	for (a = 0; a < RmulCount; a++)
+	for (a = 0; a < RmulCount; a++) {
+	    /* An inline comment in the left rule would comment out the right
+	     * one once joined; rule_join_len cuts it (ruleproc.c). */
+	    int la = rule_join_len(Rmul[a], (int)strlen(Rmul[a]));
 	    for (b = 0; b < n; b++) {
-		size_t l = strlen(Rmul[a]) + 1 + strlen(v[b]) + 1;
+		size_t l = (size_t)la + 1 + strlen(v[b]) + 1;
 		out[k] = malloc(l);
 		if (!out[k]) { fprintf(stderr,"Out of memory forming -R product\n"); return -1; }
-		snprintf(out[k], l, "%s %s", Rmul[a], v[b]);
+		snprintf(out[k], l, "%.*s %s", la, Rmul[a], v[b]);
 		k++;
 	    }
+	}
 	for (a = 0; a < RmulCount; a++) free(Rmul[a]);
 	free(Rmul);
 	for (b = 0; b < n; b++) free(v[b]);
@@ -4836,7 +4843,7 @@ errexit:
 
 /* process rules */
 	while (fgets(baseline,MAXRULELINE-10,rulefile)) {
-	    int rmi, rmn;
+	    int rmi, rmn, blen;
 	    if (baseline[0] == '#' || baseline[0] == '\n' || baseline[0] == '\r') continue;
 	    eol = findeol(baseline,MAXRULELINE-10);
 	    if (!eol) eol = baseline+MAXRULELINE-10;
@@ -4863,9 +4870,12 @@ errexit:
 	     * combination too.  Compiling is also STRICTER than ORing, because it
 	     * catches a pair that is individually valid and invalid together. */
 	    rmn = RmulCount ? RmulCount : 1;
+	    /* The base rule's inline comment, if any, is cut before the join so
+	     * it cannot comment out the multiplier rule (ruleproc.c). */
+	    blen = RmulCount ? rule_join_len(baseline, (int)strlen(baseline)) : 0;
 	    for (rmi = 0; rmi < rmn; rmi++) {
 		if (RmulCount)
-		    snprintf(ruleline1,MAXRULELINE-10,"%s %s",baseline,Rmul[rmi]);
+		    snprintf(ruleline1,MAXRULELINE-10,"%.*s %s",blen,baseline,Rmul[rmi]);
 		else
 		    strncpy(ruleline1,baseline,MAXRULELINE-10);
 		ruleline1[MAXRULELINE-10] = 0;
