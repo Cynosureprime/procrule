@@ -132,9 +132,14 @@ unsigned char trhex[] = {
 /* 1.42: the rule engine (ruleproc.c, ruleproc32.c) now decodes the hashcat
  * \xHH escape on every character operand -- i o s @ ! / ( ) = % and the rest --
  * not only on $ and ^, in both the byte and the UTF-32 engines. */
- static char *Version = "$Header: /Users/dlr/src/mdfind/RCS/procrule.c,v 1.46 2026/12/18 14:23:49 dlr Exp dlr $";
+/* 1.47: under -8, e?C and ~e?C change case in Unicode, as E and e do
+ * (ruleproc32.c 1.28). */
+ static char *Version = "$Header: /Users/dlr/src/mdfind/RCS/procrule.c,v 1.47 2026/12/18 23:05:36 dlr Exp dlr $";
 /*
  * $Log: procrule.c,v $
+ * Revision 1.47  2026/12/18 23:05:36  dlr
+ * Release 1.47: under -8, e?C and ~e?C change case in Unicode, as E and e do (ruleproc32.c 1.28), so procrule, the CPU engine and the GPU walker build the same candidates.
+ *
  * Revision 1.46  2026/12/18 14:23:49  dlr
  * Match mode writes each matched candidate to the output stream, as the man page says; -l still carries word:rule:result. -s marks a rule non-ascii in match mode too (base word with a byte >= 0x80), as discovery does. Progress meters, their labels and the backspaces that erase them are gated on ShowProgress, so -q and a non-terminal stderr leave only the summary lines. -B terminates the copied word, which carried the tail of the previous longer word. O (omit range) is in class shrink: it always shortens the word.
  *
