@@ -197,6 +197,7 @@ is `APple` in hashcat, `aPple` in John, and procrule follows John.
 | `]` | Delete last character |
 | `DN` | Delete character at position N |
 | `iNX` | Insert character X at position N |
+| `AN"STR"` | Insert the string STR at position N; `z` for N appends (`password` → `pas123sword` with `A3"123"`) |
 | `oNX` | Overwrite character at position N with X |
 | `'N` | Truncate word at length N |
 | `xNM` | Extract M characters starting at position N, if the whole range fits |
@@ -207,6 +208,15 @@ rather than being invented here:
 
 - `iNX` appends when N equals the current length — `i1a` on `a` gives `aa`.
   N beyond the length is a no-op.
+- `AN"STR"` is hashcat 8.1.0's insert-string verb, run as one operation. Its positions
+  are those of `iNX`: N equal to the length appends, N beyond it is a no-op, and `z` in
+  place of N always appends. The character after N is the delimiter and the string ends
+  at its next occurrence, so `A0|"x"|` inserts `"x"`; a doubled delimiter is not an
+  escape. `\xHH` is decoded first, as in hashcat, so `\x22` closes a string opened with
+  `"`. STR may be up to 255 bytes; an empty STR is a no-op. hashcat refuses a rule whose
+  last inserted byte would land past position 35, and positions `a`–`y`; neither limit
+  applies here, so every rule hashcat loads gives the same candidate in both. Under `-8`
+  STR is codepoints and N counts grapheme clusters, as for `iNX`; see rules32(7).
 - `xNM` is a **no-op unless the whole range fits** — both N past the end and
   N + M past the end leave the candidate untouched, and it never extracts a
   partial run.  This follows hashcat's `mangle_extract()`.  John does neither:

@@ -1,6 +1,12 @@
 .\" procrule(1) -- man-macro reference page
-.\" $Revision: 1.24 $
+.\" $Revision: 1.26 $
 .\" $Log: procrule.1,v $
+.\" Revision 1.26  2026/12/18 16:20:42  dlr
+.\" RULE VALIDATION: the T! transcript shows the "Invalid position ! in rules" line, which procrule 1.46 (ruleproc.c 1.57) prints on its own line instead of running it into the next message.
+.\"
+.\" Revision 1.25  2026/12/18 14:31:40  dlr
+.\" procrule 1.46. Match mode: each matched candidate is written to the output stream, -l records word and rule. -C: the length-reducing list names every shrink rule, now including ONM, DN, [, ], @X. CHARACTER CLASSES: a ? not followed by a class letter is a literal in John syntax (since ruleproc.c 1.52), so @? and s?! work as hashcat writes them; the example of a refused class is now ~@?0, since @?0 parses as purge ? followed by command 0. Example glyphs use \(ti \(aq \(ha.
+.\"
 .\" Revision 1.24  2026/12/09 18:48:02  dlr
 .\" -R: new option entry, and -R in the synopsis. Every -r rule is followed by every rule in the file, the -r rule varying slowest; several -R files multiply in order; an inline # comment in the earlier rule ends at the join, so c#note times $1 runs as c $1. procrule 1.45.
 .\"
@@ -84,7 +90,7 @@
 .\" Revision 1.1  2026/08/29 16:30:16  dlr
 .\" Initial revision: procrule(1) man page. Generation, match and discovery modes; all 17 options including -B, -M, -p and -V which the built-in usage omits. Records the -B fallthrough into the -s handler as a BUGS entry.
 .\"
-.TH PROCRULE 1 "2026-12-09" "procrule 1.45" "Password Recovery"
+.TH PROCRULE 1 "2026-12-18" "procrule 1.46" "Password Recovery"
 .SH NAME
 procrule \- apply and discover password mangling rules
 .SH SYNOPSIS
@@ -174,8 +180,10 @@ mode, given one or more
 .B \-m
 files of known result words,
 .B procrule
-reports only the candidates that appear in those files, together with the
-word and rule that produced them.  This is how you find out which rules in a
+reports only the candidates that appear in those files.  Each matched
+candidate is written to the output stream, and
+.B \-l
+records the word and rule that produced it.  This is how you find out which rules in a
 large set are actually earning their keep.
 .PP
 In
@@ -607,8 +615,13 @@ and keeps everything else.
 .PP
 .RS
 Length-reducing rules
-.RB ( 'N ,
-.IR xNM )
+.RB ( \(aqN ,
+.IR xNM ,
+.IR ONM ,
+.IR DN ,
+.BR [ ,
+.BR ] ,
+.IR @X )
 reach short targets
 from almost any long base word, so they dominate the result while
 explaining nothing.  Excluding them is usually what is wanted.
@@ -681,33 +694,34 @@ and
 each available in both syntaxes.
 .PP
 .B ??
-is the literal\-question\-mark escape, in both syntaxes.
-.B "This changes the meaning of existing rule files."
-A rule that meant \(lqpurge a literal question mark\(rq must now be written
-.BR @?? ,
+is the literal\-question\-mark escape, in both syntaxes.  In John's syntax a
+.B ?
+that is not followed by a class letter is also a literal, so hashcat's
+.B @?
+(purge every
+.BR ? )
 and
 .B s?!
-must become
-.BR s??! .
-Eight lines across the rule files shipped with
-.BR mdxfind (1)
-stop loading for this reason \(em four in
-.BR HashMob.100k.rule ,
-three in
-.BR d3ad0ne.rule ,
-one in
-.B generated.rule
-\(em and John rejects all eight as well.  A rule naming no class is refused at
-load time with the caret on the operand, so the failure is loud:
+work as hashcat writes them.  Only
+.B ?
+followed by a class letter is a class, so
+.B @?d
+purges digits here, where hashcat purges
+.B ?
+and then duplicates the word; one reading cannot match both.  In hashcat's
+syntax a class is mandatory.  A
+.B ~
+verb that names no class is refused at load time with the caret on the
+operand, so the failure is loud:
 .PP
 .RS
 .nf
-$ printf '@?0\en' > bad.rule
+$ printf \(aq\(ti@?0\en\(aq > bad.rule
 $ procrule \-r bad.rule words.txt
-  Rule: @?0
-          ^
-  Error: Invalid character class for command '@'
-Invalid rule line. Ignored.: @?0
+  Rule: \(ti@?0
+          \(ha
+  Error: \(aq\(ti@\(aq needs a hashcat class: ?l ?u ?d ?s ?h ?H
+Invalid rule line. Ignored.: \(ti@?0
 .fi
 .RE
 .PP
@@ -788,6 +802,7 @@ reports:
 $ printf 'T!\en' > bad.rule
 $ procrule \-r bad.rule words.txt
 Invalid position ! for T
+Invalid position ! in rules
 Invalid rule line. Ignored.: T!
 .fi
 .RE

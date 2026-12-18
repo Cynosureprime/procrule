@@ -132,9 +132,12 @@ unsigned char trhex[] = {
 /* 1.42: the rule engine (ruleproc.c, ruleproc32.c) now decodes the hashcat
  * \xHH escape on every character operand -- i o s @ ! / ( ) = % and the rest --
  * not only on $ and ^, in both the byte and the UTF-32 engines. */
- static char *Version = "$Header: /Users/dlr/src/mdfind/RCS/procrule.c,v 1.45 2026/12/09 18:47:56 dlr Exp dlr $";
+ static char *Version = "$Header: /Users/dlr/src/mdfind/RCS/procrule.c,v 1.46 2026/12/18 14:23:49 dlr Exp dlr $";
 /*
  * $Log: procrule.c,v $
+ * Revision 1.46  2026/12/18 14:23:49  dlr
+ * Match mode writes each matched candidate to the output stream, as the man page says; -l still carries word:rule:result. -s marks a rule non-ascii in match mode too (base word with a byte >= 0x80), as discovery does. Progress meters, their labels and the backspaces that erase them are gated on ShowProgress, so -q and a non-terminal stderr leave only the summary lines. -B terminates the copied word, which carried the tail of the previous longer word. O (omit range) is in class shrink: it always shortens the word.
+ *
  * Revision 1.45  2026/12/09 18:47:56  dlr
  * -R joins each base rule to each multiplier rule through rule_join_len, in the main loop and between -R files in rmul_build, so an inline # comment in the left rule no longer comments out the right one: c#note times $1 gave Abc and now gives Abc1, in both engines. Every line containing # in 400-line samples of dive, email-sp, T0XlC_insert_HTML_entities_0_Z and hash-it-2 gives the same -R output as 1.44, since there the # is an operand; best64 times three rules is identical in both engines.
  *
@@ -1902,7 +1905,7 @@ MDXALIGN void procjob(void *dummy) {
 		if (HashMask) {
 		    int lastp = 99, progress;
 		    for (index = job->start; index < job->end; index++) {
-			if (job->start == 0){
+			if (ShowProgress && job->start == 0){
 			    progress = (index*100)/job->end;
 			    if (progress != lastp) {
 				lastp = progress;
@@ -1950,7 +1953,7 @@ MDXALIGN void procjob(void *dummy) {
 		} else {
 		    int lastp = 99, progress;
 		    for (index = job->start; index < job->end; index++) {
-			if (job->start == 0){
+			if (ShowProgress && job->start == 0){
 			    progress = (index*100)/job->end;
 			    if (progress != lastp) {
 				lastp = progress;
@@ -2021,6 +2024,7 @@ MDXALIGN void procjob(void *dummy) {
 		    el_h = wlen;
 		    if (Bench) {
 			strncpy(Workline,key,wlen);
+			Workline[wlen] = 0;	/* -B prints it with %s */
 		    }
 		    if (wlen > 5 && strncmp(key, "$HEX[", 5) == 0) {
 			wlen = llen = get32(key+5,(unsigned char *)Workline,wlen-6);
@@ -2195,7 +2199,28 @@ MDXALIGN void procjob(void *dummy) {
 			    if (*PV == 0) Rulehits++;
 			    *PV = *PV + +1;
 			    Matchhits++;
+			    /* -s non-ascii: the same test discovery applies, a base
+			     * word holding a byte at or above 0x80. */
+			    for (x = 0; x < wlen; x++)
+				if ((unsigned char)key[x] >= 0x80) break;
+			    if (x < wlen) {
+				JSLI(PV, MRuleHi, (uint8_t *)job->plainrule);
+				if (!PV) {
+				   fprintf(stderr,"Out of memory processing matches\n");
+				   exit(1);
+				}
+				*PV = 1;
+			    }
 			    release(Rule_lock);
+			    /* The matched candidate goes to the output stream, as
+			     * in generate mode; -l carries word:rule:result. */
+			    if ((cachepos + llen + 1) > cachemax) {
+				fwrite(cache,cachepos,1,Fo);
+				cachepos = 0;
+			    }
+			    memmove(cache+cachepos,ruleword,llen);
+			    cachepos += llen;
+			    cache[cachepos++] = '\n';
 			}
 		    } else {
 			ruleword[llen]='\n';
@@ -2747,7 +2772,7 @@ static const char *rule_class(const char *r)
 	return "affix";
     case 's':
 	return "leet";
-    case '\'': case 'x': case 'D': case '[': case ']': case '@':
+    case '\'': case 'x': case 'O': case 'D': case '[': case ']': case '@':
 	return "shrink";
     case 'r': case '{': case '}': case 'k': case 'K': case '*':
 	return "order";
@@ -4592,7 +4617,7 @@ errexit:
 	Fileend = &Fileinmem[filesize];
 	Filesize = filesize;
     }
-    fprintf(stderr,"Counting lines...    ");fflush(stderr);
+    if (ShowProgress) fprintf(stderr,"Counting lines...    ");fflush(stderr);
 
     WorkUnitLine = WorkUnitSize * 8;
     if (WorkUnitLine < Maxt)
@@ -4698,7 +4723,7 @@ errexit:
     current_utc_time(&curtime);
     wtime = (double) curtime.tv_sec + (double) (curtime.tv_nsec) / 1000000000.0;
     wtime -= (double) starttime.tv_sec + (double) (starttime.tv_nsec) / 1000000000.0;
-    fprintf(stderr,"%c%c%c%cFound %"PRIu64" line%s in %.4f seconds\n",8,8,8,8,(uint64_t)Line,(Line==1)?"":"s",wtime);
+    fprintf(stderr,"%sFound %"PRIu64" line%s in %.4f seconds\n",ShowProgress ? "\b\b\b\b" : "",(uint64_t)Line,(Line==1)?"":"s",wtime);
     current_utc_time(&starttime);
     Line_global = Line;
 
@@ -4770,7 +4795,7 @@ errexit:
 
 	    Currem = 0;
 
-	    fprintf(stderr,"Processing input list...     ");fflush(stderr);
+	    if (ShowProgress) fprintf(stderr,"Processing input list...     ");fflush(stderr);
 	    curpos = (Line / Maxt);
 	    if (curpos < Maxt) curpos = Line;
 	    for (work = 0; work < Line; work += curpos) {
@@ -4801,7 +4826,7 @@ errexit:
 	    current_utc_time(&curtime);
 	    wtime = (double) curtime.tv_sec + (double) (curtime.tv_nsec) / 1000000000.0;
 	    wtime -= (double) starttime.tv_sec + (double) (starttime.tv_nsec) / 1000000000.0;
-	    fprintf(stderr,"%c%c%c%c%"PRIu64" unique (%"PRIu64" duplicate lines) in %.4f seconds\n",8,8,8,8,(uint64_t)Unique_global,(uint64_t)Currem_global,wtime);fflush(stderr);
+	    fprintf(stderr,"%s%"PRIu64" unique (%"PRIu64" duplicate lines) in %.4f seconds\n",ShowProgress ? "\b\b\b\b" : "",(uint64_t)Unique_global,(uint64_t)Currem_global,wtime);fflush(stderr);
 	    current_utc_time(&starttime);
 
 	    fprintf (stderr,"Occupancy is %"PRIu64"/%"PRIu64" %.04f%%, Maxdepth=%"PRIu64"\n",(uint64_t)Occ_global,HashSize ,(double)(Occ_global)*100.0 / (double)(HashSize),Maxdepth_global);
