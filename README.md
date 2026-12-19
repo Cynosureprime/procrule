@@ -1,5 +1,7 @@
 # procrule
 
+> **Coming soon: [*Advanced Hash Cracking Techniques*](https://books2read.com/u/9xpwMJ)** -- worked examples of identifying and recovering real-world hashes with mdxfind, hashpipe and procrule.
+
 A high-performance, multi-threaded rule processor for wordlists.  procrule
 applies hashcat/JtR-compatible rules to wordlists, generating candidate
 passwords or matching against known targets.  Only candidates that differ
