@@ -2,7 +2,7 @@
 
 > **Coming soon: [*Advanced Hash Cracking Techniques*](https://books2read.com/u/9xpwMJ)** -- worked examples of identifying and recovering real-world hashes with mdxfind, hashpipe and procrule.
 >
-> **Wydanie polskie:** [*Zaawansowane techniki łamania skrótów*](https://books2read.com/b/N1rv5x)
+> **Wydanie polskie:** [*Zaawansowane techniki łamania skrótów*](https://books2read.com/u/N1rv5x)
 
 A high-performance, multi-threaded rule processor for wordlists.  procrule
 applies hashcat/JtR-compatible rules to wordlists, generating candidate
